@@ -88,3 +88,7 @@ claude --plugin-dir plugins/claude --mcp-config .dev/mcp.json
 ├── scripts/          配布用zipの作成
 └── SPECIFICATION.md  仕様書（決めたことと理由、確認した結果）
 ```
+
+## ライセンス
+
+[MIT](LICENSE)
