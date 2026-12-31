@@ -1,0 +1,47 @@
+# v0.3.0 のようなタグを付けたら、Claude用プラグインのzipを作ってReleaseに載せる
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  plugin-zip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm }
+      - name: タグとプラグインの版が同じか確認
+        run: |
+          version=$(node -p "require('./plugins/claude/.claude-plugin/plugin.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::タグは $GITHUB_REF_NAME ですが、plugin.json の版は $version です"
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm test
+      - run: npm run plugin:zip
+        env:
+          MCP_URL: ${{ secrets.MCP_URL }}
+      - name: Releaseにzipを載せる
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<EOF
+          **Claude用のプラグイン**です。商品・在庫・注文を調べるスキルと、接続先（MCP）の設定が入っています。
+
+          1. 下の Assets から \`sample-mcp-claude-plugin-${GITHUB_REF_NAME#v}.zip\` をダウンロードする（展開はしない）
+          2. Claudeデスクトップのプラグイン画面で、古い sample-mcp があれば外し、このzipをアップロードする
+          3. 招待されたアカウントでログインし、新しいチャットで使う
+
+          「Source code」は開発用のファイルです。Claudeには入れられません。
+          EOF
+          # GitHubの画面からReleaseを作ったときは、もうあるので題名と説明はそのままにしてzipだけ足す
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "Claudeプラグイン sample-mcp $GITHUB_REF_NAME" --notes-file notes.md
+          gh release upload "$GITHUB_REF_NAME" dist/sample-mcp-claude-plugin-*.zip --clobber

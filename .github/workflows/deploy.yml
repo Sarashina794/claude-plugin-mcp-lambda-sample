@@ -1,0 +1,54 @@
+# mainにpushしたら、テストのあと検証用環境へデプロイする。プルリクエストではテストだけ行う
+name: deploy
+
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', 'infra/**', 'plugins/**', 'package*.json', 'tsconfig.json', '.github/workflows/deploy.yml']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  sandbox:
+    needs: test
+    # Variablesに DEPLOY_ENABLED=true を登録したリポジトリでだけ動く（仕様書の13.3）
+    if: vars.DEPLOY_ENABLED == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # デプロイは1つずつ。途中では止めない
+    concurrency: { group: deploy-sandbox, cancel-in-progress: false }
+    permissions:
+      contents: read
+      id-token: write # AWSへの一時的なログインに使う。鍵は保存しない
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ap-northeast-1
+          mask-aws-account-id: true
+      - run: npm run sandbox:deploy -- --require-approval never
+      - name: トークンなしの呼び出しが401になるか確認
+        env:
+          MCP_URL: ${{ secrets.MCP_URL }}
+        run: |
+          code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST "$MCP_URL")
+          echo "HTTP $code"
+          [ "$code" = 401 ]
