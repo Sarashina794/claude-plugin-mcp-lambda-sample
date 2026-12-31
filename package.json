@@ -1,0 +1,35 @@
+{
+  "name": "claude-plugin-mcp-lambda",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.0.0" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "dev": "tsx app/dev.ts",
+    "test": "tsx --test app/test/mcp.test.ts",
+    "synth": "cd infra && cdk synth -q",
+    "plugin:zip": "scripts/plugin-zip.sh",
+    "sandbox:deploy": "cd infra && cdk deploy",
+    "sandbox:destroy": "cd infra && cdk destroy",
+    "deploy": "cd infra && cdk deploy -c stage=production",
+    "destroy": "cd infra && cdk destroy -c stage=production",
+    "github:deploy": "cd infra && cdk deploy -a 'npx tsx github.ts'"
+  },
+  "dependencies": {
+    "@aws-sdk/client-ssm": "^3.0.0",
+    "@modelcontextprotocol/server": "2.6.0",
+    "jose": "^6.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.0",
+    "@types/node": "^22.12.0",
+    "aws-cdk": "^2.1147.0",
+    "aws-cdk-lib": "^2.280.1",
+    "constructs": "^10.8.1",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}
