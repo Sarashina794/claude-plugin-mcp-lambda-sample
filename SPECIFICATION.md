@@ -51,7 +51,6 @@ flowchart LR
     URL[Lambda関数URL<br/>HTTPS]
     FN[Lambda<br/>MCPサーバー]
     COG[Cognito<br/>ユーザー・グループ・CIMDポリシー]
-    SSM[SSM<br/>自分のURL]
     CW[CloudWatch Logs]
   end
   C -->|/mcp, /.well-known| URL --> FN
@@ -59,7 +58,6 @@ flowchart LR
   B <-->|ログイン| COG
   C <-->|トークンの取得・更新| COG
   FN -->|公開鍵を取得| COG
-  FN -->|起動時に1回| SSM
   FN -->|監査ログ| CW
 ```
 
@@ -72,7 +70,7 @@ flowchart LR
 | 検証用（既定） | `mcp-plugin-sandbox` | 利用者の情報も消える |
 | 本番用（`-c stage=production`） | `mcp-plugin-production` | 利用者の情報は残る |
 
-AWS CDK Blocksは使わない。標準の入口（API Gateway）が29秒で切れるため約60秒の `build_report` を動かせず、MCPサーバーとCognitoをCDKで書くことになる。残るのはスタックの作成とデプロイだけで、一方でBlocksは未使用のAPI GatewayやS3を作り、リソースが18個で済むところが77個になっていた。
+AWS CDK Blocksは使わない。標準の入口（API Gateway）が29秒で切れるため約60秒の `build_report` を動かせず、MCPサーバーとCognitoをCDKで書くことになる。残るのはスタックの作成とデプロイだけで、一方でBlocksは未使用のAPI GatewayやS3を作り、比べた時点で、リソースが18個で済むところが77個になっていた。
 
 ### 3.2 リソース
 
@@ -82,7 +80,6 @@ AWS CDK Blocksは使わない。標準の入口（API Gateway）が29秒で切�
 | 関数URL | 認証 `NONE`、応答はまとめて返す方式（`BUFFERED`） |
 | 予約済同時実行数 | 20。Claudeはツールを同時に5つほど呼ぶことがある。超えた分は429になる。アカウント全体の上限が小さいと設定できないので、その場合は引き上げを申請する |
 | Cognito | 5章 |
-| SSMパラメータ | 関数URLを保存する |
 | CloudWatch Logs | 保存期間は7日 |
 
 ### 3.3 1回のデプロイで終わる仕組み
@@ -90,7 +87,7 @@ AWS CDK Blocksは使わない。標準の入口（API Gateway）が29秒で切�
 MCPのURLは、Cognitoのリソースサーバーとサーバー自身の両方に必要になる。
 
 - **Cognito**：関数URLの値を、同じスタックの中でそのまま渡す。
-- **サーバー**：自分の環境変数に自分のURLを入れると循環参照になる。そこでURLをSSMに保存し、起動時に1回だけ読む。
+- **サーバー**：自分の環境変数に自分のURLを入れると循環参照になる。そこで、AWSがリクエストに入れる `requestContext.domainName` から組み立てる。利用者が書けるヘッダーは使わない。独自ドメインを前に置くときは値が変わるので、環境変数で渡す形に直す。
 
 手作業でURLを写すのは、プラグインの `.mcp.json` だけになる。関数URLは消さない限り変わらない。
 
@@ -281,7 +278,7 @@ plugins/claude/
 | B | MCPサーバー自体をVPCに入れる | NAT Gatewayが必要。月約45ドル | 代替案 |
 | C | EC2側にHTTPSの公開APIがあれば、それを呼ぶ | なし | 公開済みなら最も簡単 |
 
-BでNATが必要になるのは、MCPサーバーがCognitoの公開鍵とSSMを読みに、VPCの外へ出るため。Aなら、外に出るのはVPCの外にあるMCPサーバーだけで、接続専用のLambdaは中のEC2とだけ通信する。
+BでNATが必要になるのは、MCPサーバーがCognitoの公開鍵を読みに、VPCの外へ出るため。Aなら、外に出るのはVPCの外にあるMCPサーバーだけで、接続専用のLambdaは中のEC2とだけ通信する。
 
 `McpServer` は `vpc` を渡せばBの形になる。構成の生成までは確認済み。既存のVPCを使うときは `ec2.Vpc.fromLookup` で参照する。
 
@@ -334,12 +331,13 @@ BでNATが必要になるのは、MCPサーバーがCognitoの公開鍵とSSMを
 
 ### 12.1 手元で確認済み
 
-`npm test`（11件）で、公開鍵とSSMを手元の偽物に置き換え、Lambdaの入口から呼んで確認した。
+`npm test`（12件）で、公開鍵を手元の偽物に置き換え、Lambdaの入口から呼んで確認した。
 
 | 確認したこと | 結果 |
 |---|---|
 | トークンなし | 401と案内先URL |
 | 宛先違い、発行元違い、IDトークン、期限切れ、署名違い | すべて401 |
+| ヘッダーで別のURLを名乗る | 宛先の確認も案内も変わらない |
 | グループごとのツール一覧 | `viewer` に `list_orders` が出ない。グループ未所属は0件 |
 | 権限のないツールの呼び出し | 実行されない |
 | 35秒かかるツール | 最後まで返る |

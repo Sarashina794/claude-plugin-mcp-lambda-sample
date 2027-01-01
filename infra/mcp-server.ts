@@ -4,7 +4,6 @@ import type * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs';
 import * as logs from 'aws-cdk-lib/aws-logs';
-import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 import { fileURLToPath } from 'node:url';
 
@@ -37,7 +36,6 @@ export class McpServer extends Construct {
     });
     for (const groupName of ['viewer', 'orders', 'editor']) pool.addGroup(groupName, { groupName });
 
-    const paramName = `/${stack.stackName}/mcp/base-url`;
     const fn = new NodejsFunction(this, 'Fn', {
       entry: fileURLToPath(new URL('../app/handler.ts', import.meta.url)),
       runtime: lambda.Runtime.NODEJS_24_X,
@@ -46,15 +44,10 @@ export class McpServer extends Construct {
       timeout: cdk.Duration.seconds(240),
       reservedConcurrentExecutions: 20,
       vpc: props.vpc,
-      environment: { ISSUER: pool.userPoolProviderUrl, BASE_URL_PARAM: paramName },
+      environment: { ISSUER: pool.userPoolProviderUrl },
       logGroup: new logs.LogGroup(this, 'Logs', { retention: logs.RetentionDays.ONE_WEEK, removalPolicy: cdk.RemovalPolicy.DESTROY }),
     });
     const fnUrl = fn.addFunctionUrl({ authType: lambda.FunctionUrlAuthType.NONE });
-    new ssm.StringParameter(this, 'BaseUrl', { parameterName: paramName, stringValue: fnUrl.url });
-    fn.addToRolePolicy(new cdk.aws_iam.PolicyStatement({
-      actions: ['ssm:GetParameter'],
-      resources: [stack.formatArn({ service: 'ssm', resource: 'parameter', resourceName: paramName.slice(1) })],
-    }));
 
     // 関数URLは末尾が「/」なので、つなぐと https://…on.aws/mcp になる
     this.url = `${fnUrl.url}mcp`;

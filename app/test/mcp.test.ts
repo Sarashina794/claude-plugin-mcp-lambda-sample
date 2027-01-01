@@ -6,7 +6,7 @@ import { after, before, test } from 'node:test';
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey } from 'jose';
 import { getGuide, MIN_SKILL_VERSION, TOPICS } from '../guides/index.js';
 
-// SSMとCognitoの公開鍵だけを手元の偽物に置き換え、Lambdaのハンドラーをそのまま呼ぶ
+// Cognitoの公開鍵だけを手元の偽物に置き換え、Lambdaのハンドラーをそのまま呼ぶ
 const BASE = 'https://example.lambda-url.ap-northeast-1.on.aws';
 let server: Server, issuer: string, good: CryptoKey, bad: CryptoKey, handler: typeof import('../handler.js').handler;
 
@@ -15,17 +15,12 @@ before(async () => {
   good = pair.privateKey;
   bad = (await generateKeyPair('RS256')).privateKey;
   const jwk = { ...(await exportJWK(pair.publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' };
-  server = createServer((req, res) => {
-    const jwks = req.url?.endsWith('/jwks.json');
-    res.setHeader('content-type', jwks ? 'application/json' : 'application/x-amz-json-1.1');
-    res.end(JSON.stringify(jwks ? { keys: [jwk] } : { Parameter: { Value: `${BASE}/` } }));
+  server = createServer((_req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ keys: [jwk] }));
   }).listen(0);
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  issuer = `${origin}/pool`;
-  Object.assign(process.env, {
-    ISSUER: issuer, BASE_URL_PARAM: '/x', AWS_ENDPOINT_URL_SSM: origin, AWS_REGION: 'ap-northeast-1',
-    AWS_ACCESS_KEY_ID: 'test', AWS_SECRET_ACCESS_KEY: 'test',
-  });
+  issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}/pool`;
+  process.env.ISSUER = issuer;
   ({ handler } = await import('../handler.js'));
 });
 after(() => server.close());
@@ -72,6 +67,13 @@ test('不正なトークンはすべて401', async () => {
     token({}, bad), token({}, good, Math.floor(Date.now() / 1000) - 60),
   ];
   for (const t of bads) assert.equal((await rpc(await t, 'tools/list')).statusCode, 401);
+});
+test('ヘッダーで別のURLを名乗っても、宛先の確認と案内は変わらない', async () => {
+  const fake = { host: 'evil.example', 'x-forwarded-host': 'evil.example', forwarded: 'host=evil.example' };
+  const list = { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} };
+  assert.equal((await http('POST', '/mcp', await token({ aud: 'https://evil.example/mcp' }), list, fake)).statusCode, 401);
+  const res = await http('GET', '/.well-known/oauth-protected-resource/mcp', undefined, undefined, fake);
+  assert.equal(JSON.parse(res.body).resource, `${BASE}/mcp`);
 });
 test('グループごとに見えるツールが変わる', async () => {
   const everyone = ['build_report', 'get_guide', 'get_stocks', 'search_products', 'whoami'];
